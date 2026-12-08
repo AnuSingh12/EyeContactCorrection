@@ -62,6 +62,7 @@ class ECCNet(nn.Module):
 
     Image:         [B, 1, 32, 64]
     Target angle:  [B, 2]
+    Combined input: [B, 3, 32, 64]
     Vector field:  [B, 2, 32, 64]
     Brightness:    [B, 1, 32, 64]
     """
@@ -71,7 +72,7 @@ class ECCNet(nn.Module):
 
         # Four encoder stages.
         # Image + two tiled target-angle channels = 3 input channels.
-        self.enc1 = DepthwiseSeparableConv(5, 32)
+        self.enc1 = DepthwiseSeparableConv(3, 32)
         self.enc2 = DepthwiseSeparableConv(32, 64)
         self.enc3 = DepthwiseSeparableConv(64, 128)
         self.enc4 = DepthwiseSeparableConv(128, 256)
@@ -102,7 +103,7 @@ class ECCNet(nn.Module):
     def forward(self, image, target_angle):
         batch_size, _, height, width = image.shape
 
-        if height != 32 or width != 64:
+        if image.ndim != 4 or image.shape[1:] != (1, 32, 64):
             raise ValueError(
                 f"Expected image shape [B, 1, 32, 64], "
                 f"got {tuple(image.shape)}"
@@ -112,12 +113,6 @@ class ECCNet(nn.Module):
             raise ValueError(
                 f"Expected target_angle shape {(batch_size, 2)}, "
                 f"got {tuple(target_angle.shape)}"
-            )
-
-        if image.ndim != 4 or image.shape[1:] != (3, 32, 64):
-            raise ValueError(
-                f"Expected image shape [B, 3, 32, 64], "
-                f"got {tuple(image.shape)}"
             )
 
         # Tile the horizontal and vertical target-angle components.

@@ -11,7 +11,8 @@ def main():
     model.eval()
 
     # Match preprocessing.py output: [B, 3, 32, 64]
-    image = torch.randn(2, 3, 32, 64)
+    # image = torch.randn(2, 3, 32, 64)
+    image = torch.randn(2, 1, 32, 64)
 
     # Two target-angle components per image.
     target_angle = torch.zeros(2, 2)

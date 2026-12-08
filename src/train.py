@@ -12,11 +12,14 @@ from src.ecc_net import ECCNet
 from src.gaze_angles import angles_to_cartesian
 from src.warping import warp_image, apply_brightness_map
 from src.losses import (
-    correction_loss,
     reconstruction_loss,
+    ssim_loss,
+    flow_smoothness_loss,
     total_loss,
+    create_eye_mask,
+    eye_weighted_correction_loss,
+    background_flow_loss,
 )
-
 
 # ==================================================
 # 1. CONFIGURATION
@@ -31,13 +34,14 @@ IMAGE_FILE = DATASET_DIR / "dataset_x_img.npy"
 GAZE_FILE = DATASET_DIR / "dataset_y_gaze_angles.npy"
 PAIR_FILE = PROCESSED_DIR / "center_pairs.npy"
 
-CHECKPOINT_FILE = MODEL_DIR / "eccnet_latest.pth"
-BEST_MODEL_FILE = MODEL_DIR / "eccnet_best.pth"
+CHECKPOINT_FILE = MODEL_DIR / "eccnet_phase3_latest.pth"
+BEST_MODEL_FILE = MODEL_DIR / "eccnet_phase3_best.pth"
 
 SEED = 42
 BATCH_SIZE = 8
-EPOCHS = 10                 # Total epochs, including resumed epochs
-LEARNING_RATE = 1e-4
+EPOCHS = 30                 # Total epochs, including resumed epochs
+LEARNING_RATE = 2e-4
+WEIGHT_DECAY = 1e-4
 VALIDATION_RATIO = 0.10
 NUM_WORKERS = 0
 
@@ -94,7 +98,7 @@ class ECCPairDataset(Dataset):
 def prepare_images(images):
     """
     Input:  [B, 1, 36, 60]
-    Output: [B, 3, 32, 64]
+    Output: [B, 1, 32, 64]
     """
 
     images = images.float()
@@ -106,8 +110,7 @@ def prepare_images(images):
         align_corners=False,
     )
 
-    return images.repeat(1, 3, 1, 1)
-
+    return images
 
 # ==================================================
 # 5. WARPING AND BRIGHTNESS
@@ -117,12 +120,107 @@ def transform_image(model, image, requested_angle):
     vector_field, brightness_map = model(image, requested_angle)
     warped = warp_image(image, vector_field)
     corrected = apply_brightness_map(warped, brightness_map)
-    return corrected
+    return corrected, vector_field
 
 
 # ==================================================
 # 6. ONE TRAINING / VALIDATION EPOCH
 # ==================================================
+
+# def run_epoch(model, loader, optimizer=None):
+#     training = optimizer is not None
+#     model.train(training)
+
+#     total_sum = 0.0
+#     correction_sum = 0.0
+#     reconstruction_sum = 0.0
+#     smoothness_sum = 0.0
+#     background_sum = 0.0
+#     sample_count = 0
+
+#     with torch.set_grad_enabled(training):
+#         for batch in loader:
+#             original = prepare_images(
+#                 batch["input_image"].to(DEVICE)
+#             )
+#             center_target = prepare_images(
+#                 batch["target_image"].to(DEVICE)
+#             )
+#             input_angle = batch["input_angle"].to(DEVICE)
+
+#             # Provisional angle-to-Cartesian convention.
+#             input_cartesian = angles_to_cartesian(input_angle)
+
+#             # Forward: non-center gaze -> center gaze.
+#             center_request = torch.zeros_like(input_cartesian)
+
+#             corrected, forward_flow = transform_image(
+#                 model, original, center_request
+#             )
+#             mse = correction_loss(corrected, center_target)
+#             structural = ssim_loss(corrected, center_target)
+#             eye_mask = create_eye_mask(
+#                 height=32,
+#                 width=64,
+#                 device=DEVICE,
+#             )
+
+#             weighted_mse = eye_weighted_correction_loss(
+#                 corrected,
+#                 center_target,
+#                 eye_mask,
+#             )
+
+#             structural = ssim_loss(corrected, center_target)
+
+#             lc = 0.5 * weighted_mse + 0.5 * structural
+
+#             l_bg = (
+#                 background_flow_loss(forward_flow, eye_mask)
+#                 + background_flow_loss(reverse_flow, eye_mask)
+#             ) / 2
+
+#             # Reverse: center gaze -> original gaze.
+#             reconstructed, reverse_flow = transform_image(
+#                 model, center_target, input_cartesian
+#             )
+#             lr = reconstruction_loss(reconstructed, original)
+
+#             l_smooth = (
+#                 flow_smoothness_loss(forward_flow)
+#                 + flow_smoothness_loss(reverse_flow)
+#             ) / 2
+
+
+#             loss = total_loss(lc, lr, l_smooth, l_bg)
+
+#             if training:
+#                 optimizer.zero_grad(set_to_none=True)
+#                 loss.backward()
+
+#                 torch.nn.utils.clip_grad_norm_(
+#                     model.parameters(), max_norm=1.0
+#                 )
+#                 optimizer.step()
+
+#             batch_size = original.shape[0]
+#             sample_count += batch_size
+
+#             total_sum += loss.item() * batch_size
+#             correction_sum += lc.item() * batch_size
+#             reconstruction_sum += lr.item() * batch_size
+#             smoothness_sum += l_smooth.item() * batch_size
+
+#     if sample_count == 0:
+#         raise RuntimeError("DataLoader returned no samples.")
+
+#     return {
+#         "total": total_sum / sample_count,
+#         "correction": correction_sum / sample_count,
+#         "reconstruction": reconstruction_sum / sample_count,
+#         "smoothness": smoothness_sum / sample_count,
+# }
+
 
 def run_epoch(model, loader, optimizer=None):
     training = optimizer is not None
@@ -131,44 +229,95 @@ def run_epoch(model, loader, optimizer=None):
     total_sum = 0.0
     correction_sum = 0.0
     reconstruction_sum = 0.0
+    smoothness_sum = 0.0
+    background_sum = 0.0
     sample_count = 0
 
     with torch.set_grad_enabled(training):
         for batch in loader:
+
             original = prepare_images(
                 batch["input_image"].to(DEVICE)
             )
+
             center_target = prepare_images(
                 batch["target_image"].to(DEVICE)
             )
+
             input_angle = batch["input_angle"].to(DEVICE)
 
-            # Provisional angle-to-Cartesian convention.
             input_cartesian = angles_to_cartesian(input_angle)
 
-            # Forward: non-center gaze -> center gaze.
             center_request = torch.zeros_like(input_cartesian)
 
-            corrected = transform_image(
+            # Create eye mask
+            eye_mask = create_eye_mask(
+                height=32,
+                width=64,
+                device=DEVICE,
+                dtype=original.dtype,
+            )
+
+            # Forward: non-center gaze -> center gaze
+            corrected, forward_flow = transform_image(
                 model, original, center_request
             )
-            lc = correction_loss(corrected, center_target)
 
-            # Reverse: center gaze -> original gaze.
-            reconstructed = transform_image(
+            # Eye-weighted MSE
+            weighted_mse = eye_weighted_correction_loss(
+                corrected,
+                center_target,
+                eye_mask,
+            )
+
+            # Structural similarity loss
+            structural = ssim_loss(
+                corrected,
+                center_target,
+            )
+
+            lc = 0.5 * weighted_mse + 0.5 * structural
+
+            # Reverse: center gaze -> original gaze
+            reconstructed, reverse_flow = transform_image(
                 model, center_target, input_cartesian
             )
-            lr = reconstruction_loss(reconstructed, original)
 
-            loss = total_loss(lc, lr)
+            lr = reconstruction_loss(
+                reconstructed,
+                original,
+            )
+
+            # Flow smoothness
+            l_smooth = (
+                flow_smoothness_loss(forward_flow)
+                + flow_smoothness_loss(reverse_flow)
+            ) / 2
+
+            # Background displacement penalty
+            l_bg = (
+                background_flow_loss(forward_flow, eye_mask)
+                + background_flow_loss(reverse_flow, eye_mask)
+            ) / 2
+
+            # Combined objective
+            loss = total_loss(
+                lc,
+                lr,
+                l_smooth,
+                l_bg,
+            )
 
             if training:
                 optimizer.zero_grad(set_to_none=True)
+
                 loss.backward()
 
                 torch.nn.utils.clip_grad_norm_(
-                    model.parameters(), max_norm=1.0
+                    model.parameters(),
+                    max_norm=1.0,
                 )
+
                 optimizer.step()
 
             batch_size = original.shape[0]
@@ -177,6 +326,8 @@ def run_epoch(model, loader, optimizer=None):
             total_sum += loss.item() * batch_size
             correction_sum += lc.item() * batch_size
             reconstruction_sum += lr.item() * batch_size
+            smoothness_sum += l_smooth.item() * batch_size
+            background_sum += l_bg.item() * batch_size
 
     if sample_count == 0:
         raise RuntimeError("DataLoader returned no samples.")
@@ -185,7 +336,10 @@ def run_epoch(model, loader, optimizer=None):
         "total": total_sum / sample_count,
         "correction": correction_sum / sample_count,
         "reconstruction": reconstruction_sum / sample_count,
+        "smoothness": smoothness_sum / sample_count,
+        "background": background_sum / sample_count,
     }
+
 
 
 # ==================================================
@@ -197,6 +351,7 @@ def save_checkpoint(
     epoch,
     model,
     optimizer,
+    scheduler,
     best_validation_loss,
     train_generator,
     config,
@@ -205,6 +360,7 @@ def save_checkpoint(
         "epoch": epoch,
         "model_state_dict": model.state_dict(),
         "optimizer_state_dict": optimizer.state_dict(),
+        "scheduler_state_dict": scheduler.state_dict(),
         "best_validation_loss": best_validation_loss,
         "train_generator_state": train_generator.get_state(),
         "torch_rng_state": torch.get_rng_state(),
@@ -218,11 +374,10 @@ def load_checkpoint(
     path,
     model,
     optimizer,
+    scheduler,
     train_generator,
     config,
 ):
-    # Checkpoints created by this script contain tensors and
-    # basic Python values; no custom objects are required.
     checkpoint = torch.load(
         path,
         map_location=DEVICE,
@@ -231,18 +386,22 @@ def load_checkpoint(
 
     saved_config = checkpoint.get("config", {})
 
-    for key in ("seed", "batch_size", "learning_rate",
-                "validation_ratio"):
+    for key in (
+        "seed",
+        "batch_size",
+        "learning_rate",
+        "weight_decay",
+        "validation_ratio",
+    ):
         if saved_config.get(key) != config[key]:
             raise ValueError(
                 f"Checkpoint configuration mismatch for '{key}'. "
-                f"Saved={saved_config.get(key)}, current={config[key]}. "
-                "Use the matching configuration or deliberately start "
-                "a fresh run with a separate checkpoint."
+                f"Saved={saved_config.get(key)}, current={config[key]}."
             )
 
     model.load_state_dict(checkpoint["model_state_dict"])
     optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+    scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
 
     if "train_generator_state" in checkpoint:
         train_generator.set_state(checkpoint["train_generator_state"])
@@ -256,7 +415,6 @@ def load_checkpoint(
     )
 
     return start_epoch, best_loss
-
 
 # ==================================================
 # 8. MAIN TRAINING PIPELINE
@@ -354,9 +512,16 @@ def main():
     print(f"Batch size: {BATCH_SIZE}")
 
     model = ECCNet().to(DEVICE)
-    optimizer = torch.optim.Adam(
+
+    optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=LEARNING_RATE,
+        weight_decay=WEIGHT_DECAY,
+    )
+
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer,
+        T_max=EPOCHS,
     )
 
     config = {
@@ -364,6 +529,7 @@ def main():
         "batch_size": BATCH_SIZE,
         "learning_rate": LEARNING_RATE,
         "validation_ratio": VALIDATION_RATIO,
+        "weight_decay": WEIGHT_DECAY,
     }
 
     start_epoch = 1
@@ -376,6 +542,7 @@ def main():
             CHECKPOINT_FILE,
             model,
             optimizer,
+            scheduler,
             train_generator,
             config,
         )
@@ -409,13 +576,17 @@ def main():
             "Train: "
             f"total={train_metrics['total']:.6f}, "
             f"correction={train_metrics['correction']:.6f}, "
-            f"reconstruction={train_metrics['reconstruction']:.6f}"
+            f"reconstruction={train_metrics['reconstruction']:.6f},"
+            f"smoothness={train_metrics['smoothness']:.6f}, "
+            f"background={train_metrics['background']:.6f}"
         )
         print(
             "Validation: "
             f"total={validation_metrics['total']:.6f}, "
             f"correction={validation_metrics['correction']:.6f}, "
-            f"reconstruction={validation_metrics['reconstruction']:.6f}"
+            f"reconstruction={validation_metrics['reconstruction']:.6f}, "
+            f"smoothness={validation_metrics['smoothness']:.6f}, "
+            f"background={validation_metrics['background']:.6f}"
         )
 
         if not np.isfinite(validation_metrics["total"]):
@@ -423,6 +594,7 @@ def main():
                 "Validation loss is not finite. "
                 "Training stopped to avoid saving an invalid best model."
             )
+        scheduler.step()
 
         if validation_metrics["total"] < best_validation_loss:
             best_validation_loss = validation_metrics["total"]
@@ -432,6 +604,7 @@ def main():
                 epoch,
                 model,
                 optimizer,
+                scheduler,
                 best_validation_loss,
                 train_generator,
                 config,
@@ -444,6 +617,7 @@ def main():
             epoch,
             model,
             optimizer,
+            scheduler,
             best_validation_loss,
             train_generator,
             config,

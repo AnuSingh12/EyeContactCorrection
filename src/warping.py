@@ -53,12 +53,15 @@ def warp_image(image, vector_field):
     )
 
 
+
 def apply_brightness_map(warped_image, brightness_map):
     """
-    Blend the warped image toward white using the predicted mask.
-    This is the current implementation choice, not a confirmed
-    reproduction of the paper's exact brightness equation.
+    Apply residual illumination adjustment.
+
+    brightness_map: [B, 1, H, W]
+    Expected range: [0, 1]
     """
+
     if brightness_map.shape != (
         warped_image.shape[0],
         1,
@@ -69,7 +72,15 @@ def apply_brightness_map(warped_image, brightness_map):
             "Brightness map must have shape [B, 1, H, W]."
         )
 
-    return warped_image * (1.0 - brightness_map) + brightness_map
+    delta = (brightness_map - 0.5) * 0.4
+
+    corrected = torch.clamp(
+        warped_image + delta,
+        min=0.0,
+        max=1.0,
+    )
+
+    return corrected
 
 
 def correct_eye(image, vector_field, brightness_map):

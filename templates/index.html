@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Eye Contact Correction</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #0f172a; color: #f8fafc; min-height: 100vh; display: flex; flex-direction: column; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      padding: 14px 24px; background: #1e293b; border-bottom: 1px solid #334155; gap: 12px;
+    }
+    .brand { font-size: 1.1rem; font-weight: 700; }
+    .workspace {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+      padding: 18px 24px; flex: 1; align-items: start;
+    }
+    @media (max-width: 900px) { .workspace { grid-template-columns: 1fr; } }
+    .panel {
+      background: #1e293b; border: 1px solid #334155; border-radius: 12px; overflow: hidden;
+    }
+    .panel-header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 16px; background: #0f172a; border-bottom: 1px solid #334155;
+      font-size: 0.9rem; font-weight: 600;
+    }
+    .badge {
+      font-size: 0.75rem; padding: 3px 9px; border-radius: 999px;
+      background: #1d4ed8; color: #eff6ff;
+    }
+    .badge.alt { background: #047857; }
+    .stage {
+      position: relative; width: 100%; aspect-ratio: 4 / 3; background: #020617;
+      display: flex; align-items: center; justify-content: center; overflow: hidden;
+    }
+    .split-left img { width: 200%; max-width: none; position: absolute; left: 0; top: 0; height: 100%; object-fit: cover; }
+    .split-right img { width: 200%; max-width: none; position: absolute; left: -100%; top: 0; height: 100%; object-fit: cover; }
+    .controls {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 16px; padding: 14px 24px; background: #1e293b; border-top: 1px solid #334155;
+    }
+    .group { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 0.88rem; }
+    label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+    input[type="range"] { width: 110px; accent-color: #3b82f6; }
+    .upload-box { display: flex; align-items: center; gap: 10px; font-size: 0.85rem; }
+    .preview-wrap { padding: 0 24px 20px; display: none; }
+    .preview-wrap.visible { display: block; }
+    .preview-card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 12px; }
+    .preview-card img { width: 100%; max-height: 360px; object-fit: contain; border-radius: 8px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Eye Contact Correction</div>
+    <div class="upload-box">
+      <span>Test Still Photo:</span>
+      <input type="file" id="imageInput" accept="image/*" />
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="panel">
+      <div class="panel-header">
+        <span>Live Webcam Input</span>
+        <span class="badge">RAW</span>
+      </div>
+      <div class="stage split-left">
+        <img src="/video_feed" alt="Live Webcam Input" />
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <span>Eye-Contact Corrected Output</span>
+        <span class="badge alt">CORRECTED</span>
+      </div>
+      <div class="stage split-right">
+        <img src="/video_feed" alt="Corrected Output" />
+      </div>
+    </section>
+  </main>
+
+  <section class="preview-wrap" id="previewWrap">
+    <div class="preview-card">
+      <strong>Uploaded Image Comparison (Left: Original | Right: Corrected)</strong>
+      <img id="uploadedResult" alt="Uploaded Comparison" />
+    </div>
+  </section>
+
+  <footer class="controls">
+    <div class="group">
+      <label><input type="checkbox" id="enabledToggle" checked /> Correction Enabled</label>
+      <label><input type="checkbox" id="gatingToggle" checked /> Blink / Pose Gating</label>
+      <label><input type="checkbox" id="smoothingToggle" checked /> Flow Smoothing</label>
+      <label><input type="checkbox" id="boxesToggle" /> Eye Boxes</label>
+    </div>
+    <div class="group">
+      <label>
+        Strength: <span id="strengthVal">0.35</span>
+        <input type="range" id="strengthSlider" min="0" max="1.5" step="0.05" value="0.35" />
+      </label>
+    </div>
+  </footer>
+
+  <script>
+    const controls = {
+      enabled: document.getElementById("enabledToggle"),
+      control_gating: document.getElementById("gatingToggle"),
+      temporal_smoothing: document.getElementById("smoothingToggle"),
+      show_boxes: document.getElementById("boxesToggle"),
+      strength: document.getElementById("strengthSlider"),
+    };
+    const strengthVal = document.getElementById("strengthVal");
+
+    async function pushSettings() {
+      strengthVal.textContent = Number(controls.strength.value).toFixed(2);
+      await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: controls.enabled.checked,
+          control_gating: controls.control_gating.checked,
+          temporal_smoothing: controls.temporal_smoothing.checked,
+          show_boxes: controls.show_boxes.checked,
+          strength: parseFloat(controls.strength.value),
+        }),
+      });
+    }
+
+    Object.values(controls).forEach((el) => {
+      el.addEventListener("change", pushSettings);
+      el.addEventListener("input", pushSettings);
+    });
+
+    document.getElementById("imageInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const formData = new FormData();
+      formData.append("image", file);
+      const res = await fetch("/api/process-image", { method: "POST", body: formData });
+      const data = await res.json();
+      if (data.image_base64) {
+        document.getElementById("uploadedResult").src = data.image_base64;
+        document.getElementById("previewWrap").classList.add("visible");
+      }
+    });
+  </script>
+</body>
+</html>
