@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+<!-- <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -144,6 +144,335 @@
         document.getElementById("uploadedResult").src = data.image_base64;
         document.getElementById("previewWrap").classList.add("visible");
       }
+    });
+  </script>
+</body>
+</html> -->
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Eye Contact Correction & Live VC</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #0f172a; color: #f8fafc; min-height: 100vh; display: flex; flex-direction: column; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      padding: 14px 24px; background: #1e293b; border-bottom: 1px solid #334155; gap: 12px;
+    }
+    .brand { font-size: 1.1rem; font-weight: 700; }
+    .workspace {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+      padding: 18px 24px; align-items: start;
+    }
+    @media (max-width: 900px) { .workspace { grid-template-columns: 1fr; } }
+    .panel {
+      background: #1e293b; border: 1px solid #334155; border-radius: 12px; overflow: hidden;
+    }
+    .panel-header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 16px; background: #0f172a; border-bottom: 1px solid #334155;
+      font-size: 0.9rem; font-weight: 600;
+    }
+    .badge {
+      font-size: 0.75rem; padding: 3px 9px; border-radius: 999px;
+      background: #1d4ed8; color: #eff6ff;
+    }
+    .badge.alt { background: #047857; }
+    .badge.vc { background: #7c3aed; }
+    .stage {
+      position: relative; width: 100%; aspect-ratio: 4 / 3; background: #020617;
+      display: flex; align-items: center; justify-content: center; overflow: hidden;
+    }
+    .split-left img { width: 200%; max-width: none; position: absolute; left: 0; top: 0; height: 100%; object-fit: cover; }
+    .split-right img { width: 200%; max-width: none; position: absolute; left: -100%; top: 0; height: 100%; object-fit: cover; }
+    .vc-box { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+    .vc-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .vc-bar input {
+      padding: 7px 10px; border-radius: 8px; border: 1px solid #475569;
+      background: #0f172a; color: #f8fafc; width: 130px; font-size: 0.85rem;
+    }
+    .vc-bar button {
+      padding: 7px 12px; border-radius: 8px; border: 1px solid #475569;
+      background: #2563eb; color: #fff; font-size: 0.85rem; font-weight: 600; cursor: pointer;
+    }
+    .vc-bar button.secondary { background: #334155; }
+    .vc-bar button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .vc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .vc-grid video, .vc-grid img {
+      width: 100%; aspect-ratio: 4 / 3; object-fit: cover;
+      background: #020617; border-radius: 8px; border: 1px solid #334155;
+    }
+    .vc-caption { font-size: 0.78rem; color: #cbd5e1; margin-top: 4px; }
+    .controls {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 16px; padding: 14px 24px; background: #1e293b; border-top: 1px solid #334155; margin-top: auto;
+    }
+    .group { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 0.88rem; }
+    label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+    input[type="range"] { width: 110px; accent-color: #3b82f6; }
+    .upload-box { display: flex; align-items: center; gap: 10px; font-size: 0.85rem; }
+    .preview-wrap { padding: 0 24px 20px; display: none; }
+    .preview-wrap.visible { display: block; }
+    .preview-card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 12px; }
+    .preview-card img { width: 100%; max-height: 360px; object-fit: contain; border-radius: 8px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Eye Contact Correction</div>
+    <div class="upload-box">
+      <span>Test Still Photo:</span>
+      <input type="file" id="imageInput" accept="image/*" />
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="panel">
+      <div class="panel-header">
+        <span>Live Webcam Input</span>
+        <span class="badge">RAW</span>
+      </div>
+      <div class="stage split-left">
+        <img src="/video_feed" alt="Live Webcam Input" />
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <span>Eye-Contact Corrected Output</span>
+        <span class="badge alt">CORRECTED</span>
+      </div>
+      <div class="stage split-right">
+        <img src="/video_feed" alt="Corrected Output" />
+      </div>
+    </section>
+  </main>
+
+  <section class="workspace" style="padding-top: 0;">
+    <section class="panel" style="grid-column: 1 / -1;">
+      <div class="panel-header">
+        <span>Live Video Call (WebRTC + Socket.IO)</span>
+        <span class="badge vc">LIVE VC</span>
+      </div>
+      <div class="vc-box">
+        <div class="vc-bar">
+          <input id="vcRoomInput" type="text" value="room-1" placeholder="Room ID" />
+          <button id="vcJoinBtn" type="button">Join Room</button>
+          <button id="vcCallBtn" type="button" disabled>Start Call</button>
+          <button id="vcMuteBtn" type="button" class="secondary" disabled>Mute Mic</button>
+          <button id="vcCamBtn" type="button" class="secondary" disabled>Stop Cam</button>
+          <label><input id="vcAiToggle" type="checkbox" /> Stream Frames to Engine</label>
+        </div>
+        <div class="vc-grid">
+          <div>
+            <video id="vcLocalVideo" autoplay playsinline muted></video>
+            <div class="vc-caption">Your Camera (WebRTC Local)</div>
+          </div>
+          <div>
+            <video id="vcRemoteVideo" autoplay playsinline></video>
+            <div class="vc-caption">Remote Peer (WebRTC)</div>
+          </div>
+        </div>
+        <div id="vcAiWrap" style="display: none; max-width: 420px;">
+          <img id="vcAiFrame" alt="Processed VC Frame" />
+          <div class="vc-caption" id="vcStatusText">Engine Frame Output</div>
+        </div>
+      </div>
+    </section>
+  </section>
+
+  <canvas id="vcCanvas" width="320" height="240" style="display: none;"></canvas>
+
+  <section class="preview-wrap" id="previewWrap">
+    <div class="preview-card">
+      <strong>Uploaded Image Comparison (Left: Original | Right: Corrected)</strong>
+      <img id="uploadedResult" alt="Uploaded Comparison" />
+    </div>
+  </section>
+
+  <footer class="controls">
+    <div class="group">
+      <label><input type="checkbox" id="enabledToggle" checked /> Correction Enabled</label>
+      <label><input type="checkbox" id="gatingToggle" checked /> Blink / Pose Gating</label>
+      <label><input type="checkbox" id="smoothingToggle" checked /> Flow Smoothing</label>
+      <label><input type="checkbox" id="boxesToggle" /> Eye Boxes</label>
+    </div>
+    <div class="group">
+      <label>
+        Strength: <span id="strengthVal">0.35</span>
+        <input type="range" id="strengthSlider" min="0" max="1.5" step="0.05" value="0.35" />
+      </label>
+    </div>
+  </footer>
+
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script>
+    const controls = {
+      enabled: document.getElementById("enabledToggle"),
+      control_gating: document.getElementById("gatingToggle"),
+      temporal_smoothing: document.getElementById("smoothingToggle"),
+      show_boxes: document.getElementById("boxesToggle"),
+      strength: document.getElementById("strengthSlider"),
+    };
+    const strengthVal = document.getElementById("strengthVal");
+
+    async function pushSettings() {
+      strengthVal.textContent = Number(controls.strength.value).toFixed(2);
+      await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: controls.enabled.checked,
+          control_gating: controls.control_gating.checked,
+          temporal_smoothing: controls.temporal_smoothing.checked,
+          show_boxes: controls.show_boxes.checked,
+          strength: parseFloat(controls.strength.value),
+        }),
+      });
+    }
+
+    Object.values(controls).forEach((el) => {
+      el.addEventListener("change", pushSettings);
+      el.addEventListener("input", pushSettings);
+    });
+
+    document.getElementById("imageInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const formData = new FormData();
+      formData.append("image", file);
+      const res = await fetch("/api/process-image", { method: "POST", body: formData });
+      const data = await res.json();
+      if (data.image_base64) {
+        document.getElementById("uploadedResult").src = data.image_base64;
+        document.getElementById("previewWrap").classList.add("visible");
+      }
+    });
+
+    // --- Live VC (WebRTC + Flask-SocketIO) ---
+    const socket = io();
+    const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+
+    const vcRoomInput = document.getElementById("vcRoomInput");
+    const vcJoinBtn = document.getElementById("vcJoinBtn");
+    const vcCallBtn = document.getElementById("vcCallBtn");
+    const vcMuteBtn = document.getElementById("vcMuteBtn");
+    const vcCamBtn = document.getElementById("vcCamBtn");
+    const vcAiToggle = document.getElementById("vcAiToggle");
+    const vcLocalVideo = document.getElementById("vcLocalVideo");
+    const vcRemoteVideo = document.getElementById("vcRemoteVideo");
+    const vcAiWrap = document.getElementById("vcAiWrap");
+    const vcAiFrame = document.getElementById("vcAiFrame");
+    const vcStatusText = document.getElementById("vcStatusText");
+    const vcCanvas = document.getElementById("vcCanvas");
+    const vcCtx = vcCanvas.getContext("2d");
+
+    let vcStream = null;
+    let pc = null;
+    let currentRoom = null;
+    let vcTimer = null;
+
+    function setupPeerConnection() {
+      pc = new RTCPeerConnection(rtcConfig);
+      vcStream.getTracks().forEach((track) => pc.addTrack(track, vcStream));
+      pc.ontrack = (event) => {
+        vcRemoteVideo.srcObject = event.streams[0];
+      };
+      pc.onicecandidate = (event) => {
+        if (event.candidate && currentRoom) {
+          socket.emit("ice-candidate", { room: currentRoom, candidate: event.candidate });
+        }
+      };
+    }
+
+    function startVcFrameLoop() {
+      if (vcTimer) clearInterval(vcTimer);
+      vcTimer = setInterval(() => {
+        if (!vcAiToggle.checked || !vcStream || !currentRoom) return;
+        const track = vcStream.getVideoTracks()[0];
+        if (!track || !track.enabled) return;
+        vcCtx.drawImage(vcLocalVideo, 0, 0, vcCanvas.width, vcCanvas.height);
+        const b64 = vcCanvas.toDataURL("image/jpeg", 0.65);
+        socket.emit("process-frame", { room: currentRoom, image: b64 });
+      }, 140);
+    }
+
+    vcAiToggle.addEventListener("change", () => {
+      vcAiWrap.style.display = vcAiToggle.checked ? "block" : "none";
+    });
+
+    vcJoinBtn.addEventListener("click", async () => {
+      currentRoom = vcRoomInput.value.trim();
+      if (!currentRoom) return;
+      vcStream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } },
+        audio: true,
+      });
+      vcLocalVideo.srcObject = vcStream;
+      setupPeerConnection();
+      socket.emit("join", { room: currentRoom });
+      startVcFrameLoop();
+
+      vcJoinBtn.disabled = true;
+      vcCallBtn.disabled = false;
+      vcMuteBtn.disabled = false;
+      vcCamBtn.disabled = false;
+    });
+
+    vcCallBtn.addEventListener("click", async () => {
+      if (!pc || !currentRoom) return;
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      socket.emit("offer", { room: currentRoom, sdp: offer });
+    });
+
+    vcMuteBtn.addEventListener("click", () => {
+      const audioTrack = vcStream && vcStream.getAudioTracks()[0];
+      if (!audioTrack) return;
+      audioTrack.enabled = !audioTrack.enabled;
+      vcMuteBtn.textContent = audioTrack.enabled ? "Mute Mic" : "Unmute Mic";
+    });
+
+    vcCamBtn.addEventListener("click", () => {
+      const videoTrack = vcStream && vcStream.getVideoTracks()[0];
+      if (!videoTrack) return;
+      videoTrack.enabled = !videoTrack.enabled;
+      vcCamBtn.textContent = videoTrack.enabled ? "Stop Cam" : "Start Cam";
+    });
+
+    socket.on("offer", async ({ sdp }) => {
+      if (!pc) setupPeerConnection();
+      await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      socket.emit("answer", { room: currentRoom, sdp: answer });
+    });
+
+    socket.on("answer", async ({ sdp }) => {
+      if (!pc) return;
+      await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    });
+
+    socket.on("ice-candidate", async ({ candidate }) => {
+      if (pc && candidate) {
+        await pc.addIceCandidate(new RTCIceCandidate(candidate));
+      }
+    });
+
+    socket.on("processed-frame", ({ image, status }) => {
+      if (vcAiToggle.checked && image) {
+        vcAiFrame.src = image;
+        if (status) vcStatusText.textContent = `Engine Frame Output (${status})`;
+      }
+    });
+
+    window.addEventListener("beforeunload", () => {
+      if (vcTimer) clearInterval(vcTimer);
+      if (currentRoom) socket.emit("leave", { room: currentRoom });
     });
   </script>
 </body>
