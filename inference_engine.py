@@ -117,22 +117,42 @@ class EyeContactEngine:
 
         return model, {"checkpoint": self.checkpoint_path.name}
 
+    # def _load_landmarker(self):
+    #     if not self.face_model_path.exists():
+    #         raise FileNotFoundError(
+    #             f"Face Landmarker model not found: {self.face_model_path}"
+    #         )
+
+    #     base_options = python.BaseOptions(
+    #         model_asset_path=str(self.face_model_path)
+    #     )
+    #     options = vision.FaceLandmarkerOptions(
+    #         base_options=base_options,
+    #         running_mode=vision.RunningMode.IMAGE,
+    #         num_faces=1,
+    #     )
+    #     return vision.FaceLandmarker.create_from_options(options)
+
+
     def _load_landmarker(self):
         if not self.face_model_path.exists():
-            raise FileNotFoundError(
-                f"Face Landmarker model not found: {self.face_model_path}"
+            print(f"Warning: Face Landmarker model not found at {self.face_model_path}. Running without landmarks.")
+            return None
+
+        try:
+            base_options = python.BaseOptions(
+                model_asset_path=str(self.face_model_path)
             )
-
-        base_options = python.BaseOptions(
-            model_asset_path=str(self.face_model_path)
-        )
-        options = vision.FaceLandmarkerOptions(
-            base_options=base_options,
-            running_mode=vision.RunningMode.IMAGE,
-            num_faces=1,
-        )
-        return vision.FaceLandmarker.create_from_options(options)
-
+            options = vision.FaceLandmarkerOptions(
+                base_options=base_options,
+                running_mode=vision.RunningMode.IMAGE,
+                num_faces=1,
+            )
+            return vision.FaceLandmarker.create_from_options(options)
+        except OSError as exc:
+            print(f"Warning: MediaPipe library load failed ({exc}). Running in landmarker bypass mode.")
+            return None
+    
     def close(self):
         if getattr(self, "landmarker", None) is not None:
             self.landmarker.close()
@@ -332,7 +352,15 @@ class EyeContactEngine:
     def process_frame(self, bgr_frame: np.ndarray, cfg: InferenceConfig):
         raw_frame = bgr_frame.copy()
         out_frame = bgr_frame.copy()
-
+        if self.landmarker is None:
+            status = {
+                "face_detected": False,
+                "mode_status": "Landmarker Unavailable (Bypass)",
+                "fps": 0.0,
+                "model": self.checkpoint_info,
+            }
+            return raw_frame, out_frame, status
+        
         rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
         rgb = np.ascontiguousarray(rgb)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
