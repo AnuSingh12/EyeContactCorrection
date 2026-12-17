@@ -84,9 +84,26 @@ class EyeContactEngine:
             "right": AlphaBetaFlowFilter(),
         }
 
+    # def _load_model(self):
+    #     if not self.checkpoint_path.exists():
+    #         raise FileNotFoundError(f"Checkpoint not found: {self.checkpoint_path}")
+
+    #     model = ECCNet().to(self.device)
+    #     checkpoint = torch.load(
+    #         self.checkpoint_path,
+    #         map_location=self.device,
+    #         weights_only=False,
+    #     )
+    #     state_dict = checkpoint.get("model_state_dict", checkpoint)
+    #     model.load_state_dict(state_dict)
+    #     model.eval()
+
+    #     return model, {"checkpoint": self.checkpoint_path.name}
+
     def _load_model(self):
         if not self.checkpoint_path.exists():
-            raise FileNotFoundError(f"Checkpoint not found: {self.checkpoint_path}")
+            print(f"Warning: Checkpoint not found at {self.checkpoint_path}. Running in bypass mode.")
+            return None, {"checkpoint": "bypass (no checkpoint)"}
 
         model = ECCNet().to(self.device)
         checkpoint = torch.load(
@@ -222,6 +239,9 @@ class EyeContactEngine:
             .to(self.device)
         )
         zero_target = torch.zeros((1, 2), dtype=torch.float32, device=self.device)
+
+        if self.model is None:
+            return patch_bgr
 
         with torch.inference_mode():
             flow, brightness = self.model(tensor_in, zero_target)
